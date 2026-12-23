@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hopdrop: send files with a 6-digit key</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#e9f1ee;--card:#fff;--ink:#0f2e2a;--mute:#4f6a65;--brand:#0f6b5c;--on:#fff;--pop:#ffd23f;--line:#c5d8d2;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0c1f1c;--card:#142e29;--ink:#e8f4f0;--mute:#9dbab3;--brand:#4fd1b5;--on:#06221d;--line:#2a4a43;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Bricolage Grotesque",system-ui,sans-serif}
+header,main,section,footer{max-width:1000px;margin:auto;padding:20px}
+header{display:flex;justify-content:space-between;align-items:center;font-weight:800;font-size:1.4rem}
+header a{font-size:1rem;color:var(--ink);font-weight:600}
+main{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center;min-height:70vh}
+h1{font-size:clamp(2.4rem,6vw,4.2rem);line-height:1;margin:0 0 16px;letter-spacing:-.02em}
+p{color:var(--mute);max-width:48ch}
+.box{background:var(--card);border:2px solid var(--ink);border-radius:20px;padding:24px;box-shadow:10px 10px 0 var(--pop)}
+.tabs{display:flex;gap:8px;margin-bottom:16px}
+button,.get{font:inherit;font-weight:600;border:2px solid var(--brand);border-radius:99px;padding:10px 20px;background:var(--brand);color:var(--on);cursor:pointer;text-decoration:none;display:inline-block}
+.tabs button{flex:1;background:none;color:var(--ink);border-color:var(--line)}
+.tabs button[aria-selected=true]{background:var(--brand);border-color:var(--brand);color:var(--on)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--pop);outline-offset:2px}
+#drop{display:block;border:2px dashed var(--brand);border-radius:14px;padding:36px 12px;text-align:center;cursor:pointer;margin-bottom:12px;overflow-wrap:anywhere}
+#drop.over{background:var(--line)}
+#key{font-size:3rem;font-weight:800;letter-spacing:.18em;text-align:center;margin:8px 0}
+input[inputmode]{width:100%;font:800 2.2rem inherit;letter-spacing:.3em;text-align:center;padding:12px;margin-bottom:12px;border:2px solid var(--line);border-radius:14px;background:none;color:var(--ink)}
+.wide{width:100%}
+progress{width:100%;accent-color:var(--brand)}
+ol{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;padding-left:20px}
+[hidden]{display:none!important}
+footer{color:var(--mute);border-top:1px solid var(--line)}
+@media(max-width:760px){main,ol{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><span>Hopdrop</span><a href="#how">How it works</a></header>
+<main>
+<div>
+<h1>Six digits.<br>Any file.<br>Straight across.</h1>
+<p>Send photos, videos and documents from one device to another. No account needed. Keep this tab open until the other side has the files.</p>
+</div>
+<div class="box">
+<div class="tabs" role="tablist">
+<button id="tSend" role="tab" aria-selected="true">Send</button>
+<button id="tRecv" role="tab" aria-selected="false">Receive</button>
+</div>
+<div id="send">
+<label id="drop" for="files">Drop files here or click to choose</label>
+<input id="files" type="file" multiple hidden>
+<button id="go" class="wide" disabled>Get my key</button>
+<div id="share" hidden>
+<div id="key"></div>
+<p>Enter this key on the other device. It expires in 10 minutes.</p>
+<button id="copy">Copy link</button> <button id="stop">Cancel</button>
+</div>
+</div>
+<div id="recv" hidden>
+<input id="code" inputmode="numeric" maxlength="6" placeholder="000000" aria-label="6-digit key">
+<button id="get" class="wide">Receive files</button>
+<div id="list"></div>
+</div>
+<progress id="bar" max="1" value="0" hidden></progress>
+<p id="status" aria-live="polite"></p>
+</div>
+</main>
+<section id="how">
+<h2>How it works</h2>
+<ol>
+<li><b>Choose files.</b> Pick one or many on the sending device.</li>
+<li><b>Share the key.</b> Read it aloud or send the link.</li>
+<li><b>Receive.</b> Type the key on the other device and save the files.</li>
+</ol>
+<p>Files travel directly between browsers over an encrypted WebRTC connection and are not stored on a server. Anyone with the key can receive them while it is active, so share it only with the person you mean.</p>
+</section>
+<footer>Hopdrop</footer>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), PRE='hopdrop-v1-', CHUNK=1<<20;
+let files=[], peer, timer;
+const say=t=>$('status').textContent=t;
+const progress=v=>{$('bar').hidden=false;$('bar').value=v};
+
+function reset(){clearTimeout(timer);peer&&peer.destroy();peer=null;$('bar').hidden=true;$('share').hidden=true;$('go').hidden=false;$('get').disabled=false;say('')}
+function tab(s){reset();$('send').hidden=!s;$('recv').hidden=s;$('tSend').setAttribute('aria-selected',s);$('tRecv').setAttribute('aria-selected',!s)}
+$('tSend').onclick=()=>tab(true);$('tRecv').onclick=()=>tab(false);
+
+function pick(f){files=[...f];$('drop').textContent=files.length?files.map(x=>x.name).join(', '):'Drop files here or click to choose';$('go').disabled=!files.length}
+$('files').onchange=e=>{reset();pick(e.target.files)};
+['dragover','dragleave','drop'].forEach(n=>$('drop').addEventListener(n,e=>{e.preventDefault();$('drop').classList.toggle('over',n==='dragover');if(n==='drop'){reset();pick(e.dataTransfer.files)}}));
+
+function start(){
+  reset();
+  if(!window.Peer)return say('The connection library did not load. Check your internet and reload.');
+  const key=String(100000+crypto.getRandomValues(new Uint32Array(1))[0]%900000);
+  let taken=false;
+  say('Creating your key…');$('go').hidden=true;
+  peer=new Peer(PRE+key);
+  peer.on('open',()=>{$('key').textContent=key;$('share').hidden=false;say('Waiting for the receiver…');
+    timer=setTimeout(()=>{reset();say('The key expired. Get a new one.')},600000)});
+  peer.on('connection',c=>{if(taken)return c.on('open',()=>c.close());taken=true;clearTimeout(timer);transfer(c)});
+  peer.on('error',e=>{if(e.type==='unavailable-id')return start();reset();say('Could not connect. Try again.')});
+}
+$('go').onclick=start;$('stop').onclick=()=>{reset();say('Transfer cancelled.')};
+$('copy').onclick=()=>navigator.clipboard.writeText(location.href.split('#')[0]+'#'+$('key').textContent).then(()=>say('Link copied.'),()=>say('Copy failed. Share the 6-digit key.'));
+
+function transfer(c){
+  const total=files.reduce((a,f)=>a+f.size,0)||1;
+  let i=0,off=0,sent=0;
+  async function next(){
+    const f=files[i];
+    if(!f){c.send({type:'done'});say('Files sent.');return}
+    if(off===0)c.send({type:'file',name:f.name,mime:f.type});
+    const data=await f.slice(off,off+CHUNK).arrayBuffer();
+    off+=data.byteLength;sent+=data.byteLength;
+    c.send({type:'chunk',data,last:off>=f.size});
+    if(off>=f.size){i++;off=0}
+    progress(sent/total);
+  }
+  c.on('data',m=>{if(m==='next')next()});
+  c.on('close',()=>{if(i<files.length)say('The receiver disconnected.')});
+  say('Sending…');
+}
+
+$('get').onclick=()=>{
+  const key=$('code').value.trim();
+  if(!/^\d{6}$/.test(key))return say('Enter all 6 digits.');
+  if(!window.Peer)return say('The connection library did not load. Check your internet and reload.');
+  reset();$('list').textContent='';$('get').disabled=true;say('Connecting…');
+  peer=new Peer();
+  const fail=t=>{reset();say(t)};
+  peer.on('error',e=>fail(e.type==='peer-unavailable'?'No sender found for that key.':'Could not connect. Try again.'));
+  peer.on('open',()=>{
+    const c=peer.connect(PRE+key,{reliable:true});
+    let parts=[],meta,done=false;
+    c.on('open',()=>{say('Receiving…');c.send('next')});
+    c.on('data',m=>{
+      if(m.type==='done'){done=true;say('All files received. Save them below.');return}
+      if(m.type==='file'){meta=m;parts=[];return}
+      parts.push(m.data);
+      if(m.last){
+        const a=document.createElement('a');
+        a.className='get';a.download=meta.name;a.textContent='Save '+meta.name;
+        a.href=URL.createObjectURL(new Blob(parts,{type:meta.mime}));
+        $('list').append(document.createElement('p'),a);
+      }
+      c.send('next');
+    });
+    c.on('close',()=>{if(!done)fail('The connection closed before the transfer finished.')});
+  });
+};
+const h=location.hash.slice(1);
+if(/^\d{6}$/.test(h)){tab(false);$('code').value=h}
+</script>
+</body>
+</html>
