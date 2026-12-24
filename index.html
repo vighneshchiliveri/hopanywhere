@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Hop Anywhere</title>
+<title>Hopanywhere: send files with a 6-digit key</title>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#fff;--ink:#111;--line:#ddd;color-scheme:light}
@@ -26,11 +26,16 @@ button:disabled{opacity:.25;cursor:default}
 progress{width:100%;height:4px;margin-top:16px;accent-color:var(--ink)}
 p:empty{display:none}
 [hidden]{display:none!important}
+#chips{list-style:none;padding:0;margin:0 0 12px;text-align:left}
+#chips li{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:6px;padding:8px 8px 8px 12px;margin-bottom:8px}
+#chips span{flex:1;min-width:0;overflow-wrap:anywhere}
+#chips small{opacity:.55;white-space:nowrap}
+#chips button{background:none;border:0;color:var(--ink);padding:2px 8px;font-size:1.25rem}
 </style>
 </head>
 <body>
 <main>
-<h1>Hopdrop</h1>
+<h1>Hopanywhere</h1>
 <div class="box">
 <div class="tabs" role="tablist">
 <button id="tSend" role="tab" aria-selected="true">Send</button>
@@ -39,6 +44,7 @@ p:empty{display:none}
 <div id="send">
 <label id="drop" for="files">Drop files</label>
 <input id="files" type="file" multiple hidden>
+<ul id="chips"></ul>
 <button id="go" class="wide" disabled>Get my key</button>
 <div id="share" hidden>
 <div id="key"></div>
@@ -57,7 +63,7 @@ p:empty{display:none}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
-const $=id=>document.getElementById(id), PRE='hopdrop-v1-', CHUNK=1<<20;
+const $=id=>document.getElementById(id), PRE='hopanywhere-v1-', CHUNK=1<<20;
 let files=[], peer, timer;
 const say=t=>$('status').textContent=t;
 const progress=v=>{$('bar').hidden=false;$('bar').value=v};
@@ -66,8 +72,20 @@ function reset(){job++;clearTimeout(timer);peer&&peer.destroy();peer=null;$('bar
 function tab(s){reset();$('send').hidden=!s;$('recv').hidden=s;$('tSend').setAttribute('aria-selected',s);$('tRecv').setAttribute('aria-selected',!s)}
 $('tSend').onclick=()=>tab(true);$('tRecv').onclick=()=>tab(false);
 
-function pick(f){files=[...f];$('drop').textContent=files.length?files.map(x=>x.name).join(', '):'Drop files';$('go').disabled=!files.length}
-$('files').onchange=e=>{reset();pick(e.target.files)};
+const size=b=>b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':b<1073741824?(b/1048576).toFixed(1)+' MB':(b/1073741824).toFixed(2)+' GB';
+function show(){
+  $('chips').replaceChildren(...files.map((f,i)=>{
+    const li=document.createElement('li'),name=document.createElement('span'),info=document.createElement('small'),x=document.createElement('button');
+    name.textContent=f.name;info.textContent=size(f.size);
+    x.type='button';x.textContent='×';x.setAttribute('aria-label','Remove '+f.name);
+    x.onclick=()=>{reset();files.splice(i,1);show()};
+    li.append(name,info,x);return li;
+  }));
+  $('drop').textContent=files.length?'Add more':'Drop files';
+  $('go').disabled=!files.length;
+}
+function pick(f){files=files.concat([...f]);show()}
+$('files').onchange=e=>{reset();pick(e.target.files);e.target.value=''};
 ['dragover','dragleave','drop'].forEach(n=>$('drop').addEventListener(n,e=>{e.preventDefault();$('drop').classList.toggle('over',n==='dragover');if(n==='drop'){reset();pick(e.dataTransfer.files)}}));
 
 let job=0;
@@ -81,7 +99,7 @@ async function bundle(){
     used.add(n);zip.file(n,f);
   }
   const blob=await zip.generateAsync({type:'blob',compression:'STORE'},m=>progress(m.percent/100));
-  return [new File([blob],'hopdrop-files.zip',{type:'application/zip'})];
+  return [new File([blob],'hopanywhere-files.zip',{type:'application/zip'})];
 }
 
 async function start(){
