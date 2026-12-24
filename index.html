@@ -31,6 +31,14 @@ p:empty{display:none}
 #chips span{flex:1;min-width:0;overflow-wrap:anywhere}
 #chips small{opacity:.55;white-space:nowrap}
 #chips button{background:none;border:0;color:var(--ink);padding:2px 8px;font-size:1.25rem}
+#chips{max-height:40vh;overflow-y:auto}
+#chips button{flex:none}
+#list{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+#list .get{display:block;width:100%;overflow-wrap:anywhere;line-height:1.4}
+#share button{margin:4px}
+#status{margin:16px 0 0}
+progress{transition:none}
+#pct{margin:4px 0 0;font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -57,18 +65,19 @@ p:empty{display:none}
 <div id="list"></div>
 </div>
 <progress id="bar" max="1" value="0" hidden></progress>
+<p id="pct"></p>
 <p id="status" aria-live="polite"></p>
 </div>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
-const $=id=>document.getElementById(id), PRE='hopanywhere-v1-', CHUNK=1<<20;
+const $=id=>document.getElementById(id), PRE='hopanywhere-v1-', CHUNK=1<<20, PIECE=1<<17;
 let files=[], peer, timer;
 const say=t=>$('status').textContent=t;
-const progress=v=>{$('bar').hidden=false;$('bar').value=v};
+const progress=(v,note='')=>{$('bar').hidden=false;$('bar').value=v;$('pct').textContent=Math.floor(v*100)+'%'+note};
 
-function reset(){job++;clearTimeout(timer);peer&&peer.destroy();peer=null;$('bar').hidden=true;$('share').hidden=true;$('go').hidden=false;$('get').disabled=false;say('')}
+function reset(){job++;clearTimeout(timer);peer&&peer.destroy();peer=null;$('bar').hidden=true;$('pct').textContent='';$('share').hidden=true;$('go').hidden=false;$('get').disabled=false;say('')}
 function tab(s){reset();$('send').hidden=!s;$('recv').hidden=s;$('tSend').setAttribute('aria-selected',s);$('tRecv').setAttribute('aria-selected',!s)}
 $('tSend').onclick=()=>tab(true);$('tRecv').onclick=()=>tab(false);
 
@@ -106,37 +115,51 @@ async function start(){
   reset();
   if(!window.Peer)return say('The connection library did not load. Check your internet and reload.');
   const key=String(100000+crypto.getRandomValues(new Uint32Array(1))[0]%900000);
-  let taken=false,out;
+  let out,joined=0,finished=0;
+  const shares=new Map();
+  const live=()=>{if(shares.size)progress([...shares.values()].reduce((a,b)=>a+b,0)/shares.size)};
   const mine=job;
   $('go').hidden=true;say(files.length>1?'Zipping…':'Creating your key…');
   try{out=await bundle()}catch(e){if(mine===job){reset();say('Could not make the zip. Try fewer or smaller files.')}return}
   if(mine!==job)return;
-  $('bar').hidden=true;say('Creating your key…');
+  $('bar').hidden=true;$('pct').textContent='';say('Creating your key…');
   peer=new Peer(PRE+key);
   peer.on('open',()=>{$('key').textContent=key;$('share').hidden=false;say('Waiting for the receiver…');
-    timer=setTimeout(()=>{reset();say('The key expired. Get a new one.')},600000)});
-  peer.on('connection',c=>{if(taken)return c.on('open',()=>c.close());taken=true;clearTimeout(timer);transfer(c,out)});
-  peer.on('error',e=>{if(e.type==='unavailable-id')return start();reset();say('Could not connect. Try again.')});
+    timer=setTimeout(()=>{peer.disconnect();$('share').hidden=true;$('go').hidden=false;say('Key expired for new receivers. Active transfers continue.')},600000)});
+  const report=()=>say(joined+' connected · '+finished+' received');
+  peer.on('connection',c=>{
+    c.on('open',()=>{joined++;report();transfer(c,out,()=>{finished++;report()},mine,v=>{v===null?shares.delete(c):shares.set(c,v);live()})});
+  });
+  peer.on('error',e=>{if(mine!==job)return;if(e.type==='unavailable-id'&&!joined)return start();if(!joined){reset();say('Could not connect. Try again.')}});
 }
 $('go').onclick=start;$('stop').onclick=()=>{reset();say('Transfer cancelled.')};
 $('copy').onclick=()=>navigator.clipboard.writeText(location.href.split('#')[0]+'#'+$('key').textContent).then(()=>say('Link copied.'),()=>say('Copy failed. Share the 6-digit key.'));
 
-function transfer(c,files){
+function transfer(c,files,onDone,mine,onProgress){
   const total=files.reduce((a,f)=>a+f.size,0)||1;
-  let i=0,off=0,sent=0;
+  let i=0,off=0,complete=false;
+  onProgress(0);
   async function next(){
     const f=files[i];
-    if(!f){c.send({type:'done'});say('Files sent.');return}
-    if(off===0)c.send({type:'file',name:f.name,mime:f.type});
+    if(!f){c.send({type:'done'});return}
+    if(off===0)c.send({type:'file',name:f.name,mime:f.type,total});
     const data=await f.slice(off,off+CHUNK).arrayBuffer();
-    off+=data.byteLength;sent+=data.byteLength;
-    c.send({type:'chunk',data,last:off>=f.size});
+    off+=data.byteLength;
+    let p=0;
+    do{
+      const end=p+PIECE>=data.byteLength;
+      c.send({type:'chunk',data:data.slice(p,p+PIECE),end,last:end&&off>=f.size});
+      p+=PIECE;
+    }while(p<data.byteLength);
     if(off>=f.size){i++;off=0}
-    progress(sent/total);
   }
-  c.on('data',m=>{if(m==='next')next()});
-  c.on('close',()=>{if(i<files.length)say('The receiver disconnected.')});
-  say('Sending…');
+  c.on('data',m=>{
+    if(m==='next')next();
+    else if(m==='got'&&!complete){complete=true;onProgress(1);onDone()}
+    else if(m&&m.got!==undefined&&mine===job)onProgress(m.got/total);
+  });
+  c.on('close',()=>{if(!complete&&mine===job){onProgress(null);say('A receiver disconnected.')}});
+  next();
 }
 
 $('get').onclick=()=>{
@@ -149,19 +172,23 @@ $('get').onclick=()=>{
   peer.on('error',e=>fail(e.type==='peer-unavailable'?'No sender found for that key.':'Could not connect. Try again.'));
   peer.on('open',()=>{
     const c=peer.connect(PRE+key,{reliable:true});
-    let parts=[],meta,done=false;
-    c.on('open',()=>{say('Receiving…');c.send('next')});
+    let parts=[],meta,done=false,got=0,began=0;
+    c.on('open',()=>say('Receiving…'));
     c.on('data',m=>{
-      if(m.type==='done'){done=true;say('All files received. Save them below.');return}
+      if(m.type==='done'){done=true;c.send('got');progress(1);say('All files received. Save them below.');return}
       if(m.type==='file'){meta=m;parts=[];return}
       parts.push(m.data);
+      got+=m.data.byteLength;began=began||performance.now();
+      const secs=(performance.now()-began)/1000;
+      progress(got/(meta.total||1),secs>.5?' · '+size(got/secs|0)+'/s':'');
+      c.send({got});
       if(m.last){
         const a=document.createElement('a');
         a.className='get';a.download=meta.name;a.textContent='Save '+meta.name;
         a.href=URL.createObjectURL(new Blob(parts,{type:meta.mime}));
-        $('list').append(document.createElement('p'),a);
+        $('list').append(a);
       }
-      c.send('next');
+      if(m.end)c.send('next');
     });
     c.on('close',()=>{if(!done)fail('The connection closed before the transfer finished.')});
   });
