@@ -1,0 +1,25 @@
+plugins { id 'com.android.application' version '8.7.3' }
+def build = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+android {
+    namespace 'com.hopanywhere.app'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.hopanywhere.app'
+        minSdk 29
+        targetSdk 34
+        versionCode build
+        versionName "1.$build"
+    }
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        release {
+            storeFile file('release.p12')
+            storeType 'pkcs12'
+            storePassword System.getenv('KEYSTORE_PASSWORD')
+            keyAlias 'hop'
+            keyPassword System.getenv('KEYSTORE_PASSWORD')
+        }
+    }
+    buildTypes { release { signingConfig signingConfigs.release } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
