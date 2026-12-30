@@ -68,6 +68,7 @@ progress{transition:none}
 <p id="pct"></p>
 <p id="status" aria-live="polite"></p>
 </div>
+<a id="app" href="https://github.com/vighneshchiliveri/hopanywhere/releases/latest/download/hopanywhere.apk" style="color:inherit">Download Android app</a>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -193,6 +194,7 @@ $('get').onclick=()=>{
     c.on('close',()=>{if(!done)fail('The connection closed before the transfer finished.')});
   });
 };
+if(window.Android)$('app').hidden=true;
 const h=location.hash.slice(1);
 if(/^\d{6}$/.test(h)){tab(false);$('code').value=h}
 </script>
